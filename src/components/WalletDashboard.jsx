@@ -1,10 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   formatBalance,
   getAlchemyProvider,
   getBrowserProvider,
   truncateAddress,
 } from '../utils/web3Provider'
+import {
+  clearSecureSession,
+  initSecureSession,
+  loadSecureSession,
+  saveSecureSession,
+} from '../utils/secureSession'
+
+const INACTIVITY_SECONDS = 120
 
 function WalletDashboard() {
   const [blockNumber, setBlockNumber] = useState('--')
@@ -13,6 +21,11 @@ function WalletDashboard() {
   const [network, setNetwork] = useState('mainnet')
   const [error, setError] = useState(null)
   const [isConnecting, setIsConnecting] = useState(false)
+  const [locked, setLocked] = useState(false)
+  const [timeLeft, setTimeLeft] = useState(INACTIVITY_SECONDS)
+
+  const sessionKeyRef = useRef(null)
+  const autoLockTimerRef = useRef(null)
 
   const readProvider = useMemo(() => getAlchemyProvider(), [])
 
@@ -62,6 +75,94 @@ function WalletDashboard() {
     return undefined
   }, [])
 
+  const lockWallet = async () => {
+    setLocked(true)
+    setWalletAddress(null)
+    setBalance(null)
+    setNetwork('mainnet')
+    setError('Session locked due to inactivity. Reconnect to continue.')
+    setTimeLeft(INACTIVITY_SECONDS)
+    clearSecureSession()
+    if (autoLockTimerRef.current) {
+      window.clearTimeout(autoLockTimerRef.current)
+      autoLockTimerRef.current = null
+    }
+  }
+
+  const resetAutoLockTimer = () => {
+    if (locked || !walletAddress) return
+    setTimeLeft(INACTIVITY_SECONDS)
+    if (autoLockTimerRef.current) {
+      window.clearTimeout(autoLockTimerRef.current)
+    }
+    autoLockTimerRef.current = window.setTimeout(() => {
+      lockWallet()
+    }, INACTIVITY_SECONDS * 1000)
+  }
+
+  useEffect(() => {
+    const hydrateSecureSession = async () => {
+      if (typeof window === 'undefined' || !window.crypto?.subtle) return
+      try {
+        sessionKeyRef.current = await initSecureSession()
+        const restored = await loadSecureSession(sessionKeyRef.current)
+        if (restored) {
+          setWalletAddress(restored.address)
+          setBalance(restored.balance)
+          setNetwork(restored.network || 'mainnet')
+        }
+      } catch (err) {
+        console.warn('Secure session restore failed.', err)
+      }
+    }
+
+    hydrateSecureSession()
+  }, [])
+
+  useEffect(() => {
+    if (walletAddress && !locked && sessionKeyRef.current) {
+      saveSecureSession(sessionKeyRef.current, {
+        address: walletAddress,
+        network,
+        balance,
+      }).catch((err) => {
+        console.warn('Failed to save secure session.', err)
+      })
+    }
+  }, [walletAddress, network, balance, locked])
+
+  useEffect(() => {
+    if (!walletAddress || locked) {
+      return undefined
+    }
+
+    const updateTimeLeft = () => {
+      setTimeLeft((previous) => Math.max(previous - 1, 0))
+    }
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        lockWallet()
+      }
+    }
+
+    const activityEvents = ['mousemove', 'mousedown', 'keydown', 'touchstart']
+    activityEvents.forEach((event) => window.addEventListener(event, resetAutoLockTimer))
+    window.addEventListener('visibilitychange', handleVisibility)
+
+    const countdownInterval = window.setInterval(updateTimeLeft, 1000)
+    resetAutoLockTimer()
+
+    return () => {
+      activityEvents.forEach((event) => window.removeEventListener(event, resetAutoLockTimer))
+      window.removeEventListener('visibilitychange', handleVisibility)
+      window.clearInterval(countdownInterval)
+      if (autoLockTimerRef.current) {
+        window.clearTimeout(autoLockTimerRef.current)
+      }
+    }
+  }, [walletAddress, locked])
+
   const fetchBalance = async (address) => {
     try {
       const provider = getBrowserProvider()
@@ -90,6 +191,8 @@ function WalletDashboard() {
       setWalletAddress(address)
       setBalance(formatBalance(rawBalance))
       setNetwork(networkData.name)
+      setLocked(false)
+      setError(null)
     } catch (err) {
       console.error(err)
       const message = err?.data?.message || err?.message || String(err)
@@ -115,13 +218,13 @@ function WalletDashboard() {
           <div className="mb-10 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <p className="text-sm uppercase tracking-[0.24em] text-sky-300/80">
-                Web3 wallet ecosystem
+                Wallet ecosystem
               </p>
               <h1 className="mt-3 text-4xl font-semibold tracking-tight text-slate-100 sm:text-5xl">
-                Crypto Dashboard
+                DDG Wallet Hub
               </h1>
               <p className="mt-4 max-w-2xl text-slate-400">
-                Read network state from Alchemy and connect MetaMask to display your wallet address and ETH balance instantly.
+                Built for browser wallet ecosystems: connect MetaMask, monitor ETH balances, and keep your session secured with built-in auto-lock.
               </p>
             </div>
             <div className="rounded-3xl border border-slate-800/80 bg-slate-900/80 px-5 py-4 shadow-lg shadow-slate-950/20">
@@ -159,8 +262,12 @@ function WalletDashboard() {
               </div>
 
               <div className="rounded-3xl border border-slate-800/80 bg-slate-900/80 p-5">
-                <p className="text-sm text-slate-400">Read-only provider</p>
-                <p className="mt-2 text-base text-slate-100">Connected to Alchemy Mainnet RPC for live block updates.</p>
+                <p className="text-sm text-slate-400">Wallet ecosystem features</p>
+                <ul className="mt-2 space-y-2 text-slate-100 text-sm">
+                  <li>• Live Ethereum block updates from Alchemy</li>
+                  <li>• Auto-lock after inactivity for improved privacy</li>
+                  <li>• Encrypted browser session restore with Web Crypto</li>
+                </ul>
               </div>
             </div>
 
@@ -172,14 +279,22 @@ function WalletDashboard() {
 
               <div className="space-y-4 rounded-3xl bg-slate-950/80 p-5 text-slate-300">
                 <p>
-                  Use MetaMask to securely authorize access to your account. The app only reads the address and ETH balance after permission is granted.
+                  Connect MetaMask to authorize access in a trusted browser wallet flow. The app only reads your address and ETH balance after permission is granted.
                 </p>
                 <div className="rounded-3xl border border-slate-800/80 bg-slate-900/80 p-4">
                   <p className="text-sm text-slate-500">Status</p>
                   <p className="mt-2 text-base font-medium text-slate-100">
-                    {walletAddress ? 'Connected' : 'Disconnected'}
+                    {locked ? 'Locked' : walletAddress ? 'Connected' : 'Disconnected'}
                   </p>
                 </div>
+                {walletAddress && !locked && (
+                  <div className="rounded-3xl border border-sky-500/30 bg-sky-500/10 p-4">
+                    <p className="text-sm text-slate-400">Auto-lock countdown</p>
+                    <p className="mt-2 text-base font-semibold text-slate-100">
+                      {timeLeft} second{timeLeft === 1 ? '' : 's'} until lock
+                    </p>
+                  </div>
+                )}
               </div>
 
               <button
@@ -188,7 +303,13 @@ function WalletDashboard() {
                 disabled={!isWalletInstalled || isConnecting}
                 className="w-full rounded-3xl bg-sky-500 px-5 py-4 text-base font-semibold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:bg-slate-700"
               >
-                {isConnecting ? 'Connecting…' : walletAddress ? 'Reconnect Wallet' : 'Connect Wallet'}
+                {isConnecting
+                  ? 'Connecting…'
+                  : locked
+                  ? 'Unlock Wallet'
+                  : walletAddress
+                  ? 'Reconnect Wallet'
+                  : 'Connect Wallet'}
               </button>
 
               {!isWalletInstalled && (
