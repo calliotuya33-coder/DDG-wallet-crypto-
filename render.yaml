@@ -1,0 +1,9 @@
+services:
+  - type: static_site
+    name: ddg-wallet-crypto
+    env: node
+    plan: free
+    buildCommand: npm install && npm run build
+    publishPath: dist
+    rootDir: .
+    # Set VITE_ALCHEMY_RPC_URL in the Render dashboard for production builds.
