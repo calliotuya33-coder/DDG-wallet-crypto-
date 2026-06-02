@@ -5,6 +5,15 @@ import {
   getBrowserProvider,
   truncateAddress,
 } from '../utils/web3Provider'
+import { ethers } from 'ethers'
+import {
+  createNewWallet,
+  importWalletFromMnemonic,
+  loadWalletFromPassword,
+  clearKeystore,
+  signAndSendTransaction,
+} from '../utils/wallet'
+import { getTokenBalanceFormatted } from '../utils/wallet'
 
 function WalletDashboard() {
   const [blockNumber, setBlockNumber] = useState('--')
@@ -13,8 +22,18 @@ function WalletDashboard() {
   const [network, setNetwork] = useState('mainnet')
   const [error, setError] = useState(null)
   const [isConnecting, setIsConnecting] = useState(false)
+  const [localWalletAddress, setLocalWalletAddress] = useState(null)
+  const [localWallet, setLocalWallet] = useState(null)
+  const [mnemonicShown, setMnemonicShown] = useState(null)
+  const [keystorePassword, setKeystorePassword] = useState('')
+  const [importMnemonic, setImportMnemonic] = useState('')
+  const [txTo, setTxTo] = useState('')
+  const [txAmount, setTxAmount] = useState('')
+  const [tokenAddressInput, setTokenAddressInput] = useState('')
+  const [tokenBalanceDisplay, setTokenBalanceDisplay] = useState(null)
 
-  const readProvider = useMemo(() => getAlchemyProvider(), [])
+  const [readProvider, setReadProvider] = useState(() => getAlchemyProvider())
+  const [customRpc, setCustomRpc] = useState('')
 
   useEffect(() => {
     let active = true
@@ -138,9 +157,33 @@ function WalletDashboard() {
                   <p className="text-sm uppercase tracking-[0.24em] text-slate-500">Dashboard</p>
                   <p className="mt-2 text-xl font-semibold text-slate-100">Your wallet snapshot</p>
                 </div>
-                <span className="inline-flex rounded-full bg-slate-800 px-3 py-1 text-xs uppercase tracking-[0.24em] text-slate-300">
-                  {network}
-                </span>
+                  <div className="inline-flex items-center gap-3">
+                    <span className="inline-flex rounded-full bg-slate-800 px-3 py-1 text-xs uppercase tracking-[0.24em] text-slate-300">
+                      {network}
+                    </span>
+                    <input
+                      value={customRpc}
+                      onChange={(e) => setCustomRpc(e.target.value)}
+                      placeholder="Custom RPC URL"
+                      className="w-60 rounded-lg bg-slate-800 px-2 py-1 text-xs text-slate-200"
+                    />
+                    <button
+                      onClick={() => {
+                        try {
+                          if (!customRpc) return
+                          const p = new ethers.JsonRpcProvider(customRpc)
+                          setReadProvider(p)
+                          setError(null)
+                        } catch (err) {
+                          console.error(err)
+                          setError('Invalid RPC URL')
+                        }
+                      }}
+                      className="rounded-lg bg-sky-500 px-3 py-1 text-xs font-semibold text-slate-900"
+                    >
+                      Set RPC
+                    </button>
+                  </div>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
@@ -190,6 +233,175 @@ function WalletDashboard() {
               >
                 {isConnecting ? 'Connecting…' : walletAddress ? 'Reconnect Wallet' : 'Connect Wallet'}
               </button>
+
+              <div className="mt-4 space-y-2">
+                <input
+                  value={keystorePassword}
+                  onChange={(e) => setKeystorePassword(e.target.value)}
+                  placeholder="Keystore password"
+                  className="w-full rounded-2xl bg-slate-800 px-3 py-2 text-slate-200"
+                />
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <button
+                    onClick={async () => {
+                        try {
+                          if (!keystorePassword) {
+                            setError('Please enter a keystore password')
+                            return
+                          }
+                          const res = await createNewWallet(keystorePassword)
+                          setLocalWalletAddress(res.address)
+                          setMnemonicShown(res.mnemonic)
+                          setError(null)
+                        } catch (err) {
+                          console.error(err)
+                          setError('Unable to create wallet')
+                        }
+                      }}
+                    className="rounded-2xl bg-emerald-500 px-3 py-2 text-sm font-semibold text-slate-950"
+                  >
+                    Create Wallet
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      clearKeystore()
+                      setLocalWalletAddress(null)
+                      setLocalWallet(null)
+                      setMnemonicShown(null)
+                    }}
+                    className="rounded-2xl bg-rose-500 px-3 py-2 text-sm font-semibold text-slate-100"
+                  >
+                    Lock / Clear Wallet
+                  </button>
+                </div>
+
+                <div className="pt-2">
+                  <input
+                    value={importMnemonic}
+                    onChange={(e) => setImportMnemonic(e.target.value)}
+                    placeholder="Import mnemonic phrase"
+                    className="w-full rounded-2xl bg-slate-800 px-3 py-2 text-slate-200"
+                  />
+                  <button
+                    onClick={async () => {
+                      try {
+                        if (!keystorePassword) {
+                          setError('Please enter a keystore password')
+                          return
+                        }
+                        await importWalletFromMnemonic(importMnemonic.trim(), keystorePassword)
+                        setLocalWalletAddress((await loadWalletFromPassword(keystorePassword)).address)
+                        setError(null)
+                      } catch (err) {
+                        console.error(err)
+                        setError('Unable to import wallet. Check mnemonic and password.')
+                      }
+                    }}
+                    className="mt-2 w-full rounded-2xl bg-sky-600 px-3 py-2 text-sm font-semibold text-slate-950"
+                  >
+                    Import Wallet
+                  </button>
+                </div>
+
+                {mnemonicShown && (
+                  <div className="mt-3 rounded-2xl bg-slate-800 p-3 text-sm text-slate-200">
+                    <p className="text-xs text-slate-400">Save this mnemonic securely (shown once)</p>
+                    <p className="mt-2 font-mono text-sm">{mnemonicShown}</p>
+                    <button
+                      onClick={() => setMnemonicShown(null)}
+                      className="mt-2 rounded-xl bg-slate-700 px-3 py-1 text-xs"
+                    >
+                      Hide
+                    </button>
+                  </div>
+                )}
+
+                {localWalletAddress && (
+                  <div className="mt-3 rounded-2xl bg-slate-900/70 p-3 text-sm text-slate-200">
+                    <p className="text-sm">Local wallet: {truncateAddress(localWalletAddress)}</p>
+                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                      <input
+                        value={txTo}
+                        onChange={(e) => setTxTo(e.target.value)}
+                        placeholder="Recipient address"
+                        className="rounded-2xl bg-slate-800 px-3 py-2 text-slate-200"
+                      />
+                      <input
+                        value={txAmount}
+                        onChange={(e) => setTxAmount(e.target.value)}
+                        placeholder="Amount (ETH)"
+                        className="rounded-2xl bg-slate-800 px-3 py-2 text-slate-200"
+                      />
+                    </div>
+                    <div className="mt-3">
+                      <input
+                        value={tokenAddressInput}
+                        onChange={(e) => setTokenAddressInput(e.target.value)}
+                        placeholder="ERC-20 token contract address"
+                        className="w-full rounded-2xl bg-slate-800 px-3 py-2 text-slate-200"
+                      />
+                      <button
+                        onClick={async () => {
+                          try {
+                            const provider = readProvider
+                            const res = await getTokenBalanceFormatted(provider, tokenAddressInput, localWalletAddress)
+                            setTokenBalanceDisplay(`${res.formatted} ${res.symbol}`)
+                            setError(null)
+                          } catch (err) {
+                            console.error(err)
+                            setError('Unable to fetch token balance')
+                          }
+                        }}
+                        className="mt-2 w-full rounded-2xl bg-sky-600 px-3 py-2 text-sm font-semibold text-slate-950"
+                      >
+                        Check Token Balance
+                      </button>
+                      {tokenBalanceDisplay && (
+                        <p className="mt-2 text-sm text-slate-300">{tokenBalanceDisplay}</p>
+                      )}
+                    </div>
+                    <button
+                      onClick={async () => {
+                          try {
+                            if (!keystorePassword) { setError('Enter keystore password'); return }
+                            if (!txTo || !txAmount) { setError('Enter recipient and amount'); return }
+                            const confirmOk = window.confirm(`Send ${txAmount} ETH to ${txTo}?`)
+                            if (!confirmOk) return
+                            const wallet = await loadWalletFromPassword(keystorePassword)
+                            const provider = getAlchemyProvider()
+                            const tx = {
+                              to: txTo,
+                              value: ethers.parseEther(txAmount),
+                            }
+                            const sent = await signAndSendTransaction(provider, wallet, tx)
+                            setError(null)
+                            alert('Transaction sent: ' + sent.hash)
+                          } catch (err) {
+                            console.error(err)
+                            setError('Failed to send transaction')
+                          }
+                        }}
+                      className="mt-3 w-full rounded-2xl bg-amber-500 px-3 py-2 text-sm font-semibold text-slate-950"
+                    >
+                      Send Transaction
+                    </button>
+                    <div className="mt-3">
+                      <p className="text-sm text-slate-400">Transaction history</p>
+                      <ul className="mt-2 max-h-40 overflow-auto text-xs">
+                        {(JSON.parse(localStorage.getItem('ddg_tx_history') || '[]') || []).map((t) => (
+                          <li key={t.hash} className="py-1">{new Date(t.time).toLocaleString()} — {truncateAddress(t.to)} — {t.hash}</li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div className="mt-3">
+                      <p className="text-sm text-slate-400">Sign a message</p>
+                      <MessageSigner keystorePassword={keystorePassword} setError={setError} />
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {!isWalletInstalled && (
                 <p className="rounded-3xl border border-rose-500/20 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
